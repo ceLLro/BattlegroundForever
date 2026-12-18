@@ -1,0 +1,27 @@
+## Interface: 16001
+## Title: |cff00ff00BG Defender Radial|r
+## Notes: Fast mouse-driven radial menu for battleground defense calls with real-time team sync
+## Author: Adrian
+## Version: 1.0.0
+## Category: PvP
+## SavedVariables: BGDefenderRadialDB
+## SavedVariablesPerCharacter: BGDefenderRadialCharDB
+## AddonCompartmentFunc: BGDefenderRadial_OpenSettings
+
+Core\Init.lua
+Core\Config.lua
+Core\Events.lua
+Core\Comms.lua
+RadialMenu\Geometry.lua
+RadialMenu\MenuRenderer.lua
+RadialMenu\InputHandler.lua
+RadialMenu\Animations.lua
+Battlegrounds\Detector.lua
+Battlegrounds\Objectives.lua
+Battlegrounds\Abbreviations.lua
+Sync\Protocol.lua
+Sync\State.lua
+Sync\Broadcaster.lua
+UI\SettingsPanel.lua
+UI\Keybindings.lua
+Assets\Textures\GenerateTextures.lua
