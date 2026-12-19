@@ -1,4 +1,4 @@
--- BGDefenderRadial Sync Protocol
+-- BattlegroundForever sync protocol
 -- Defines message formats and encoding/decoding
 
 local addonName, addon = ...

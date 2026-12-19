@@ -1,4 +1,4 @@
--- BGDefenderRadial Sync State
+-- BattlegroundForever sync state
 -- Manages shared battleground state from sync messages
 
 local addonName, addon = ...
@@ -18,61 +18,12 @@ State.lastUpdate = {}      -- [abbr] = timestamp
 State.UPDATE_THROTTLE = 1.0 -- seconds
 
 function State:Initialize()
-    addon:Debug("State: Initializing")
-    
-    -- Register for protocol messages
-    addon:RegisterCallback("SYNC_INC_RECEIVED", function(abbr, count, sender, timestamp)
-        self:UpdateInc(abbr, count, sender, timestamp)
-    end)
-    
-    addon:RegisterCallback("SYNC_DEFEND_RECEIVED", function(abbr, sender, timestamp)
-        self:UpdateDefend(abbr, sender, timestamp)
-    end)
-    
-    addon:RegisterCallback("SYNC_SAFE_RECEIVED", function(abbr, sender, timestamp)
-        self:UpdateSafe(abbr, sender, timestamp)
-    end)
-    
-    addon:RegisterCallback("SYNC_FULL_STATE_RECEIVED", function(sender)
-        self.lastFullSync = GetServerTime()
-        addon:Debug("State: Full sync received from " .. sender)
-    end)
-    
-    addon:RegisterCallback("SYNC_HEARTBEAT_RECEIVED", function(data, sender)
-        self:ProcessHeartbeat(data, sender)
-    end)
-    
-    -- Local report callbacks
-    addon:RegisterCallback("LOCAL_INC_REPORT", function(abbr, count)
-        self:UpdateLocalInc(abbr, count)
-    end)
-    
-    addon:RegisterCallback("LOCAL_DEFEND_REPORT", function(abbr)
-        self:UpdateLocalDefend(abbr)
-    end)
-    
-    addon:RegisterCallback("LOCAL_SAFE_REPORT", function(abbr)
-        self:UpdateLocalSafe(abbr)
-    end)
-    
-    -- Cleanup old state periodically
+    addon:RegisterCallback("BG_LEFT", function() self:ClearAll() end)
     self.cleanupTimer = C_Timer.NewTicker(60, function()
         self:CleanupStaleState()
     end)
-    
-    addon:Debug("State: Initialized")
 end
 
--- Check if update should be throttled
-function State:ShouldThrottle(abbr)
-    local now = GetServerTime()
-    local last = self.lastUpdate[abbr] or 0
-    if now - last < self.UPDATE_THROTTLE then
-        return true
-    end
-    self.lastUpdate[abbr] = now
-    return false
-end
 
 -- Update INC state
 function State:UpdateInc(abbr, count, sender, timestamp)
@@ -83,7 +34,7 @@ function State:UpdateInc(abbr, count, sender, timestamp)
     end
     
     local obj = self.objectives[abbr]
-    local isNewer = not obj.inc or not obj.updated or timestamp >= obj.updated
+    local isNewer = not obj.updated or timestamp >= obj.updated
     
     if isNewer then
         obj.inc = count
@@ -109,7 +60,7 @@ function State:UpdateDefend(abbr, sender, timestamp)
     end
     
     local obj = self.objectives[abbr]
-    local isNewer = not obj.defender or not obj.updated or timestamp >= obj.updated
+    local isNewer = not obj.updated or timestamp >= obj.updated
     
     if isNewer then
         obj.defender = sender
@@ -133,7 +84,7 @@ function State:UpdateSafe(abbr, sender, timestamp)
     end
     
     local obj = self.objectives[abbr]
-    local isNewer = not obj.safe or not obj.updated or timestamp >= obj.updated
+    local isNewer = not obj.updated or timestamp >= obj.updated
     
     if isNewer then
         obj.safe = true
@@ -149,24 +100,21 @@ function State:UpdateSafe(abbr, sender, timestamp)
     end
 end
 
--- Process heartbeat data
-function State:ProcessHeartbeat(data, sender)
-    if not data then return end
-    
-    local Protocol = addon.Protocol
-    local states = Protocol:ParseStateData(data)
-    
-    for abbr, stateData in pairs(states) do
-        local current = self.objectives[abbr]
-        local isNewer = not current or not current.updated or stateData.updated >= current.updated
-        
-        if isNewer then
-            self.objectives[abbr] = stateData
-            self.objectives[abbr].sender = sender
-            addon:FireCallback("STATE_HEARTBEAT_UPDATED", abbr, stateData, sender)
+function State:MergeRemoteStates(states, sender)
+    local now = GetServerTime()
+    for abbreviation, data in pairs(states) do
+        local current = self.objectives[abbreviation]
+        if addon.Detector:GetObjectiveByAbbr(abbreviation)
+            and data.inc >= 0 and data.inc <= 5 and data.inc % 1 == 0
+            and data.updated >= now - 300 and data.updated <= now
+            and (not current or data.updated > current.updated) then
+            data.sender = sender
+            self.objectives[abbreviation] = data
+            addon:FireCallback("STATE_HEARTBEAT_UPDATED", abbreviation, data, sender)
         end
     end
 end
+
 
 -- Update player role tracking
 function State:UpdatePlayerRole(player, objective, role)
@@ -337,7 +285,7 @@ function State:CleanupStaleState()
     end
     
     if cleaned > 0 then
-        addon:Debug("State: Cleaned up " .. cleaned .. " stale entries")
+        addon:FireCallback("STATE_CLEARED")
     end
 end
 
@@ -351,13 +299,6 @@ function State:ClearAll()
     self.messageCount = 0
     
     addon:FireCallback("STATE_CLEARED")
-end
-
--- Request full state from team
-function State:RequestFullSync()
-    if addon.Comms then
-        addon.Comms:RequestFullState()
-    end
 end
 
 -- Get stats

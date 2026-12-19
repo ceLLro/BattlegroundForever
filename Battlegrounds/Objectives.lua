@@ -1,138 +1,193 @@
--- BGDefenderRadial Objectives
--- Objective definitions, state tracking, and utilities
-
-local addonName, addon = ...
+-- Objective order determines the clockwise layout, starting at twelve o'clock.
+local _, addon = ...
 local Objectives = {}
 addon.Objectives = Objectives
 
--- Objective template
-Objectives.Template = {
-    name = "",
-    abbr = "",
-    icon = "Interface/Icons/INV_Misc_QuestionMark",
-    poiID = nil,
-    type = "node", -- node, flag, base, tower, graveyard, gate, workshop, hangar
-    faction = nil, -- "alliance", "horde", "neutral"
-    isCapturable = true,
-    order = 0,
+-- Tile order in Assets/Textures/ObjectiveIcons.tga, from top left.
+local iconTiles = {
+    "LumberMill", "Stables", "Blacksmith", "Farm",
+    "GoldMine", "Graveyard", "Bunker", "Watchtower",
+    "Docks", "AllianceKeep", "HordeKeep", "Workshop",
+    "Hangar", "Refinery", "Quarry", "Flag",
+    "GreenGate", "BlueGate", "PurpleGate", "RedGate",
+    "YellowGate", "RelicChamber", "Infirmary", "ReliefHut",
+    "MageTower", "DraeneiRuins", "FelReaverRuins", "BloodElfTower",
+    "Camp", "Ruins", "Shipwreck", "Midfield",
+}
+local icons = {}
+for index, name in ipairs(iconTiles) do
+    icons[name] = index - 1
+end
+
+function Objectives:GetIconTexCoords(name)
+    local tile = icons[name] or icons.Flag
+    local column, row = tile % 4, math.floor(tile / 4)
+    -- Keep texture filtering inside this tile.
+    return (column * 128 + 0.5) / 512, (column * 128 + 127.5) / 512,
+        (row * 128 + 0.5) / 1024, (row * 128 + 127.5) / 1024
+end
+
+local battlegrounds = {
+    -- Arathi Basin
+    {
+        uiMapID = 1461,
+        instanceID = 529,
+        name = "Arathi Basin",
+        shortName = "AB",
+
+        objectives = {
+            {name = "Lumber Mill", abbr = "Lumber Mill", legacyAbbr = "LM", icon = "LumberMill"},
+            {name = "Blacksmith", abbr = "Blacksmith", legacyAbbr = "BS", icon = "Blacksmith"},
+            {name = "Farm", abbr = "Farm", legacyAbbr = "FM", icon = "Farm"},
+            {name = "Gold Mine", abbr = "Gold Mine", legacyAbbr = "GM", icon = "GoldMine"},
+            {name = "Stables", abbr = "Stables", legacyAbbr = "ST", icon = "Stables"},
+        }
+    },
+    -- Warsong Gulch
+    {
+        uiMapID = 1460,
+        instanceID = 489,
+        name = "Warsong Gulch",
+        shortName = "WSG",
+
+        objectives = {
+            {name = "Alliance Flag Room", abbr = "Alliance Flag Room", legacyAbbr = "AFR", icon = "AllianceKeep"},
+            {name = "Alliance Graveyard", abbr = "Alliance Graveyard", legacyAbbr = "AGY", icon = "Graveyard"},
+            {name = "Midfield", abbr = "Midfield", legacyAbbr = "MF", icon = "Midfield"},
+            {name = "Horde Graveyard", abbr = "Horde Graveyard", legacyAbbr = "HGY", icon = "Graveyard"},
+            {name = "Horde Flag Room", abbr = "Horde Flag Room", legacyAbbr = "HFR", icon = "HordeKeep"},
+        }
+    },
+    -- Eye of the Storm
+    {
+        uiMapID = 112,
+        instanceID = 566,
+        name = "Eye of the Storm",
+        shortName = "EOTS",
+
+        objectives = {
+            {name = "Mage Tower", abbr = "Mage Tower", legacyAbbr = "MT", icon = "MageTower"},
+            {name = "Draenei Ruins", abbr = "Draenei Ruins", legacyAbbr = "DR", icon = "DraeneiRuins"},
+            {name = "Fel Reaver Ruins", abbr = "Fel Reaver Ruins", legacyAbbr = "FR", icon = "FelReaverRuins"},
+            {name = "Blood Elf Tower", abbr = "Blood Elf Tower", legacyAbbr = "BE", icon = "BloodElfTower"},
+            {name = "Flag", abbr = "Flag", legacyAbbr = "FLAG", icon = "Flag"},
+        }
+    },
+    -- Alterac Valley
+    {
+        uiMapID = 1459,
+        instanceID = 30,
+        name = "Alterac Valley",
+        shortName = "AV",
+
+        objectives = {
+            -- Alliance side
+            {name = "Stormpike Aid Station", abbr = "Stormpike Aid Station", legacyAbbr = "SA", icon = "Infirmary"},
+            {name = "Stormpike Graveyard", abbr = "Stormpike Graveyard", legacyAbbr = "SG", icon = "Graveyard"},
+            {name = "Stonehearth Graveyard", abbr = "Stonehearth Graveyard", legacyAbbr = "SH", icon = "Graveyard"},
+            {name = "Stonehearth Bunker", abbr = "Stonehearth Bunker", legacyAbbr = "SB", icon = "Bunker"},
+            {name = "Snowfall Graveyard", abbr = "Snowfall Graveyard", legacyAbbr = "SF", icon = "Graveyard"},
+            {name = "Icewing Bunker", abbr = "Icewing Bunker", legacyAbbr = "IB", icon = "Bunker"},
+            {name = "Dun Baldar North Bunker", abbr = "Dun Baldar North Bunker", legacyAbbr = "DB", icon = "Bunker"},
+            {name = "Dun Baldar South Bunker", abbr = "Dun Baldar South Bunker", legacyAbbr = "DS", icon = "Bunker"},
+            -- Horde side
+            {name = "Frostwolf Graveyard", abbr = "Frostwolf Graveyard", legacyAbbr = "FG", icon = "Graveyard"},
+            {name = "Frostwolf Relief Hut", abbr = "Frostwolf Relief Hut", legacyAbbr = "FR", icon = "ReliefHut"},
+            {name = "West Frostwolf Tower", abbr = "West Frostwolf Tower", legacyAbbr = "WF", icon = "Watchtower"},
+            {name = "East Frostwolf Tower", abbr = "East Frostwolf Tower", legacyAbbr = "EF", icon = "Watchtower"},
+            {name = "Tower Point", abbr = "Tower Point", legacyAbbr = "TP", icon = "Watchtower"},
+            {name = "Iceblood Graveyard", abbr = "Iceblood Graveyard", legacyAbbr = "IG", icon = "Graveyard"},
+            {name = "Iceblood Tower", abbr = "Iceblood Tower", legacyAbbr = "IT", icon = "Watchtower"},
+        }
+    },
+    -- Strand of the Ancients
+    {
+        uiMapID = 128,
+        instanceID = 607,
+        name = "Strand of the Ancients",
+        shortName = "SOTA",
+
+        objectives = {
+            {name = "Green Gate", abbr = "Green Gate", legacyAbbr = "GG", icon = "GreenGate"},
+            {name = "Blue Gate", abbr = "Blue Gate", legacyAbbr = "BG", icon = "BlueGate"},
+            {name = "Purple Gate", abbr = "Purple Gate", legacyAbbr = "PG", icon = "PurpleGate"},
+            {name = "Red Gate", abbr = "Red Gate", legacyAbbr = "RG", icon = "RedGate"},
+            {name = "Yellow Gate", abbr = "Yellow Gate", legacyAbbr = "YG", icon = "YellowGate"},
+            {name = "Chamber of Ancient Relics", abbr = "Chamber of Ancient Relics", legacyAbbr = "RELIC", icon = "RelicChamber"},
+            {name = "East Graveyard", abbr = "East Graveyard", legacyAbbr = "EGY", icon = "Graveyard"},
+            {name = "West Graveyard", abbr = "West Graveyard", legacyAbbr = "WGY", icon = "Graveyard"},
+            {name = "South Graveyard", abbr = "South Graveyard", legacyAbbr = "SGY", icon = "Graveyard"},
+            {name = "Docks", abbr = "Docks", legacyAbbr = "DK", icon = "Docks"},
+        }
+    },
+    -- Isle of Conquest
+    {
+        uiMapID = 169,
+        instanceID = 628,
+        name = "Isle of Conquest",
+        shortName = "IOC",
+
+        objectives = {
+            {name = "Horde Keep", abbr = "Horde Keep", legacyAbbr = "HK", icon = "HordeKeep"},
+            {name = "Alliance Keep", abbr = "Alliance Keep", legacyAbbr = "AK", icon = "AllianceKeep"},
+            {name = "Workshop", abbr = "Workshop", legacyAbbr = "WS", icon = "Workshop"},
+            {name = "Docks", abbr = "Docks", legacyAbbr = "DK", icon = "Docks"},
+            {name = "Hangar", abbr = "Hangar", legacyAbbr = "HG", icon = "Hangar"},
+            {name = "Refinery", abbr = "Refinery", legacyAbbr = "RF", icon = "Refinery"},
+            {name = "Quarry", abbr = "Quarry", legacyAbbr = "QY", icon = "Quarry"},
+            {name = "Horde Graveyard", abbr = "Horde Graveyard", legacyAbbr = "HGY", icon = "Graveyard"},
+            {name = "Alliance Graveyard", abbr = "Alliance Graveyard", legacyAbbr = "AGY", icon = "Graveyard"},
+        }
+    },
+    {
+        uiMapID = 2524,
+        instanceID = 2997,
+        name = "Darkspear Islands",
+        shortName = "DI",
+        objectives = {
+            {name = "Abandoned Tower", abbr = "Abandoned Tower", legacyAbbr = "AT", icon = "Watchtower"},
+            {name = "Camp", abbr = "Camp", legacyAbbr = "CAMP", icon = "Camp"},
+            {name = "Ruins", abbr = "Ruins", legacyAbbr = "RUINS", icon = "Ruins"},
+            {name = "Shipwreck Cove", abbr = "Shipwreck Cove", legacyAbbr = "SC", icon = "Shipwreck"},
+            {name = "Central Flag", abbr = "Central Flag", legacyAbbr = "FLAG", icon = "Flag"},
+        },
+    },
 }
 
--- Create objective from data
-function Objectives:Create(data)
-    local obj = CopyTable(self.Template)
-    for k, v in pairs(data) do
-        obj[k] = v
-    end
-    return obj
+local instances, maps = {}, {}
+for _, bg in ipairs(battlegrounds) do
+    maps[bg.uiMapID] = bg
+    instances[bg.instanceID] = bg
 end
 
--- Get all objectives for a BG type
-function Objectives:GetForBGType(bgType)
-    local objectives = {}
-    
-    if bgType == "nodes" then
-        -- Generic node objectives
-    elseif bgType == "ctf" then
-        -- Capture the flag
-    elseif bgType == "av" then
-        -- Alterac Valley
-    elseif bgType == "assault" then
-        -- Assault maps
-    end
-    
-    return objectives
+-- Clients with remastered variants still use the same callouts.
+instances[2106] = instances[489]
+instances[2107] = instances[529]
+instances[968] = instances[566]
+
+function Objectives:GetBattlegrounds()
+    return battlegrounds
 end
 
--- Sort objectives by order
-function Objectives:SortByOrder(objectives)
-    table.sort(objectives, function(a, b)
-        return (a.order or 0) < (b.order or 0)
-    end)
-    return objectives
+function Objectives:GetForInstance(instanceID)
+    return instances[instanceID]
 end
 
--- Filter objectives by faction
-function Objectives:FilterByFaction(objectives, faction)
-    local filtered = {}
-    for _, obj in ipairs(objectives) do
-        if not obj.faction or obj.faction == faction or obj.faction == "neutral" then
-            table.insert(filtered, obj)
+function Objectives:GetForMap(uiMapID)
+    return maps[uiMapID]
+end
+
+function Objectives:GetForName(name)
+    name = name:lower():gsub("%s+", " ")
+    for _, bg in ipairs(battlegrounds) do
+        if bg.name:lower() == name or (bg.shortName and bg.shortName:lower() == name) then
+            return bg
         end
     end
-    return filtered
 end
 
--- Get objective icon with fallback
-function Objectives:GetIcon(objective)
-    if objective.icon then return objective.icon end
-    
-    -- Fallback by type
-    local typeIcons = {
-        node = "Interface/Icons/INV_Misc_Flag_02",
-        flag = "Interface/Icons/INV_BannerPVP_01",
-        base = "Interface/Icons/INV_BannerPVP_02",
-        tower = "Interface/Icons/INV_Misc_Flag_02",
-        graveyard = "Interface/Icons/Spell_Shadow_AnimateDead",
-        gate = "Interface/Icons/Spell_Nature_NatureTouchGrow",
-        workshop = "Interface/Icons/Trade_Engineering",
-        hangar = "Interface/Icons/Ability_Vehicle_SiegeEngine",
-    }
-    
-    return typeIcons[objective.type] or "Interface/Icons/INV_Misc_QuestionMark"
-end
-
--- Get short display name
-function Objectives:GetDisplayName(objective)
-    return objective.abbr or objective.name
-end
-
--- Validate objective data
-function Objectives:Validate(objective)
-    if not objective.name or objective.name == "" then return false end
-    if not objective.abbr or objective.abbr == "" then return false end
-    return true
-end
-
--- Merge custom objectives with defaults
-function Objectives:MergeWithDefaults(custom, defaults)
-    local merged = {}
-    
-    for _, default in ipairs(defaults) do
-        local found = false
-        for _, customObj in ipairs(custom or {}) do
-            if customObj.abbr == default.abbr then
-                -- Merge custom over default
-                local obj = CopyTable(default)
-                for k, v in pairs(customObj) do
-                    obj[k] = v
-                end
-                table.insert(merged, obj)
-                found = true
-                break
-            end
-        end
-        if not found then
-            table.insert(merged, default)
-        end
+function Objectives:FindByAbbreviation(bg, abbreviation)
+    for _, objective in ipairs(bg.objectives) do
+        if objective.abbr == abbreviation then return objective end
     end
-    
-    -- Add any custom objectives not in defaults
-    for _, customObj in ipairs(custom or {}) do
-        local found = false
-        for _, default in ipairs(defaults) do
-            if customObj.abbr == default.abbr then
-                found = true
-                break
-            end
-        end
-        if not found then
-            table.insert(merged, self:Create(customObj))
-        end
-    end
-    
-    return self:SortByOrder(merged)
-end
-
-function Objectives:Initialize()
-    addon:Debug("Objectives: Initialized")
 end

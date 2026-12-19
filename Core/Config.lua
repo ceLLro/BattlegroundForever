@@ -1,270 +1,239 @@
--- BGDefenderRadial Configuration & SavedVariables
--- Handles WoW Forever's SavedVariables bug (not loaded on startup)
-
-local addonName, addon = ...
+-- BattlegroundForever account-wide settings
+local _, addon = ...
 local Config = {}
 addon.Config = Config
 
--- Default configuration
-local defaults = {
-    profile = {
-        -- General
-        enabled = true,
-        debug = false,
-        
-        -- Menu appearance
-        menuScale = 1.0,
-        deadzoneRadius = 40,
-        animationSpeed = 1.0,
-        
-        -- Visual
-        useCustomArt = true,
-        highlightColor = { r = 1, g = 0.8, b = 0, a = 0.6 },
-        showSyncState = true,
-        showObjectiveIcons = true,
-        showObjectiveLabels = true,
-        
-        -- Sync
-        enableSync = true,
-        broadcastReports = true,
-        showTeammates = true,
-        syncThrottle = 1.0, -- seconds between sync updates per objective
-        
-        -- Keybindings
-        keybind = "BUTTON3", -- Middle mouse button
-        
-        -- Per-battleground settings (populated dynamically)
-        battlegrounds = {},
-    },
-    global = {
-        -- Global settings shared across characters
-        version = 1,
-        firstRun = true,
-    }
+Config.mouseButtons = {
+    { "LeftButton", "Left-click" },
+    { "MiddleButton", "Middle-click" },
+    { "Button4", "Mouse button 4" },
+    { "Button5", "Mouse button 5" },
 }
 
--- Database references
-Config.db = nil
-Config.dbGlobal = nil
+Config.chatModes = {
+    { "instant", "Send immediately" },
+    { "fallback", "Send immediately or prepare a draft" },
+    { "draft", "Prepare a draft" },
+}
 
--- Forever SavedVariables workaround
--- The client writes SV on exit but never reads them back on startup
--- Solution: Use a macro to store/load settings (ForeverCompat pattern)
-local SV_MACRO_NAME = "BGDefenderRadial_SV"
-local SV_MACRO_ICON = "INV_MISC_QUESTIONMARK"
+Config.previewOutputs = {
+    { "local", "Local preview" },
+    { "say", "Say to nearby players" },
+}
 
-function Config:Initialize()
-    self:LoadDatabase()
-    self:RegisterDefaults()
+Config.menuPositions = { { 1, "Near cursor" }, { 2, "Screen center" } }
+
+Config.highlightPresets = {
+    { "profile", "Profile default" },
+    { "ember", "Ember", { r = 1, g = 0.42, b = 0.30, a = 0.85 } },
+    { "gold", "Gold", { r = 0.98, g = 0.74, b = 0.32, a = 0.85 } },
+    { "ice", "Ice blue", { r = 0.39, g = 0.73, b = 1, a = 0.85 } },
+    { "violet", "Violet", { r = 0.73, g = 0.54, b = 0.98, a = 0.85 } },
+}
+
+Config.labelPresets = {
+    { "crimson", "Crimson", { 1, 0.48, 0.46 } },
+    { "ivory", "Ivory", { 1, 0.95, 0.86 } },
+    { "gold", "Gold", { 1, 0.79, 0.43 } },
+    { "ice", "Ice blue", { 0.61, 0.84, 1 } },
+}
+
+local choicesBySetting = {
+    openButton = Config.mouseButtons,
+    confirmButton = Config.mouseButtons,
+    chatMode = Config.chatModes,
+    previewOutput = Config.previewOutputs,
+    menuPosition = Config.menuPositions,
+    highlightPreset = Config.highlightPresets,
+    labelPreset = Config.labelPresets,
+}
+
+local defaults = {
+    enabled = true,
+    debug = false,
+    minimapMenu = true,
+    minimapAngle = 145,
+    openButton = "MiddleButton",
+    confirmButton = "LeftButton",
+    objectiveHoverDelay = 0.15,
+    countTimeout = 6,
+    chatMode = "instant",
+    previewOutput = "local",
+    reportMessages = {},
+    menuScale = 1,
+    menuPosition = 1, -- Cursor. 2 is screen center.
+    deadzoneRadius = 40,
+    animationSpeed = 1,
+    highContrast = false,
+    highlightPreset = "profile",
+    labelPreset = "crimson",
+    showObjectiveIcons = false,
+    artworkDimming = 23,
+    countScale = 1,
+    showCalloutPreview = true,
+    returnAfterTest = true,
+    highlightColor = { r = 0.25, g = 0.85, b = 0.74, a = 0.85 },
+    showSyncState = true,
+    enableSync = true,
+    broadcastReports = true,
+    showTeammates = true,
+    syncThrottle = 1,
+    battlegrounds = {},
+}
+
+local limits = {
+    minimapAngle = { 0, 360 },
+    objectiveHoverDelay = { 0, 1 },
+    countTimeout = { 0, 30 },
+    menuScale = { 0.5, 2 },
+    deadzoneRadius = { 25, 60 },
+    animationSpeed = { 0.5, 2 },
+    artworkDimming = { 0, 75 },
+    countScale = { 0.75, 1.5 },
+    syncThrottle = { 0.5, 5 },
+}
+
+local function findChoice(choices, value)
+    for _, choice in ipairs(choices) do
+        if choice[1] == value then return choice end
+    end
+    return false
 end
 
-function Config:LoadDatabase()
-    -- Try AceDB first (standard approach)
-    if addon.AceDB then
-        Config.db = addon.AceDB:New("BGDefenderRadialDB", defaults, true)
-        Config.dbGlobal = addon.AceDB:New("BGDefenderRadialGlobalDB", defaults.global, true)
-        
-        -- Check if SV actually loaded (Forever bug: they're nil on first load)
-        if Config.db and Config.db.profile then
-            addon:Debug("AceDB loaded successfully")
-            return Config.db
+local function clamp(value, range)
+    return math.max(range[1], math.min(range[2], value))
+end
+
+local function normalizeProfile(profile)
+    for key, default in pairs(defaults) do
+        if type(profile[key]) ~= type(default) or profile[key] ~= profile[key] then
+            profile[key] = type(default) == "table" and CopyTable(default) or default
         end
     end
-    
-    -- Fallback: Manual SV loading with macro workaround
-    addon:Debug("Using Forever SavedVariables workaround")
-    return self:LoadFromMacro()
+    for key, range in pairs(limits) do
+        profile[key] = clamp(profile[key], range)
+    end
+    for component, default in pairs(defaults.highlightColor) do
+        local value = tonumber(profile.highlightColor[component]) or default
+        profile.highlightColor[component] = math.max(0, math.min(1, value))
+    end
+    for key, choices in pairs(choicesBySetting) do
+        if not findChoice(choices, profile[key]) then profile[key] = defaults[key] end
+    end
 end
 
-function Config:LoadFromMacro()
-    -- Try to load from macro (persists across sessions)
-    local macroIndex = GetMacroIndexByName(SV_MACRO_NAME)
-    local savedData = nil
-    
-    if macroIndex > 0 then
-        local macroBody = GetMacroBody(macroIndex)
-        if macroBody and macroBody ~= "" then
-            -- Macro body contains serialized settings
-            local func, err = loadstring(macroBody)
-            if func then
-                local ok, data = pcall(func)
-                if ok and type(data) == "table" then
-                    savedData = data
-                    addon:Debug("Loaded settings from macro")
+local function migrateReportOverrides(reportMessages)
+    for _, bg in ipairs(addon.Objectives:GetBattlegrounds()) do
+        local prefix = bg.instanceID .. ":"
+        for _, objective in ipairs(bg.objectives) do
+            local previous = objective.legacyAbbr
+            if previous and previous ~= objective.abbr then
+                local oldKey, newKey = prefix .. previous, prefix .. objective.abbr
+                local old, current = reportMessages[oldKey], reportMessages[newKey]
+                if type(old) == "table" then
+                    if type(current) == "table" then
+                        for count, message in pairs(old) do
+                            if current[count] == nil then current[count] = message end
+                        end
+                    else
+                        reportMessages[newKey] = old
+                    end
+                    reportMessages[oldKey] = nil
                 end
             end
         end
     end
-    
-    -- Merge with defaults
-    local profile = CopyTable(defaults.profile)
-    local global = CopyTable(defaults.global)
-    
-    if savedData then
-        if savedData.profile then
-            self:MergeTable(profile, savedData.profile)
-        end
-        if savedData.global then
-            self:MergeTable(global, savedData.global)
-        end
-    end
-    
-    -- Create mock database objects
-    Config.db = {
-        profile = profile,
-        global = global,
-        RegisterCallback = function() end,
-        UnregisterCallback = function() end,
-    }
-    Config.dbGlobal = Config.db
-    
-    -- Save to macro on changes
-    self:SetupMacroSave()
-    
-    return Config.db
 end
 
-function Config:SetupMacroSave()
-    -- Save to macro on logout or periodically
-    local saveFrame = CreateFrame("Frame")
-    saveFrame:RegisterEvent("PLAYER_LOGOUT")
-    saveFrame:RegisterEvent("PLAYER_QUITING")
-    saveFrame:SetScript("OnEvent", function()
-        Config:SaveToMacro()
-    end)
-    
-    -- Also save on profile changes
-    if Config.db and Config.db.RegisterCallback then
-        Config.db.RegisterCallback(Config, "OnProfileChanged", "SaveToMacro")
-        Config.db.RegisterCallback(Config, "OnProfileCopied", "SaveToMacro")
-        Config.db.RegisterCallback(Config, "OnProfileReset", "SaveToMacro")
+function Config:Initialize()
+    local db = BattlegroundForeverDB or BGDefenderRadialDB
+    if type(db) ~= "table" then db = {} end
+    if type(db.profile) ~= "table" then
+        local character = (UnitName("player") or "") .. " - " .. (GetRealmName() or "")
+        local profileName = type(db.profileKeys) == "table" and db.profileKeys[character] or "Default"
+        local profile = type(db.profiles) == "table" and db.profiles[profileName]
+        db.profile = type(profile) == "table" and CopyTable(profile) or {}
     end
-end
-
-function Config:SaveToMacro()
-    local data = {
-        profile = Config.db.profile,
-        global = Config.db.global,
-    }
-    
-    -- Serialize to Lua code
-    local serialized = self:Serialize(data)
-    local macroText = "return " .. serialized
-    
-    -- Create or update macro
-    local macroIndex = GetMacroIndexByName(SV_MACRO_NAME)
-    if macroIndex > 0 then
-        EditMacro(macroIndex, SV_MACRO_NAME, SV_MACRO_ICON, macroText)
-    else
-        CreateMacro(SV_MACRO_NAME, SV_MACRO_ICON, macroText, false)
-    end
-    
-    addon:Debug("Settings saved to macro")
-end
-
--- Simple table serialization (for macro storage)
-function Config:Serialize(tbl, indent)
-    indent = indent or 0
-    local spaces = string.rep("  ", indent)
-    local parts = {}
-    
-    for k, v in pairs(tbl) do
-        local key = type(k) == "string" and ("[" .. string.format("%q", k) .. "]") or "[" .. tostring(k) .. "]"
-        local value
-        
-        if type(v) == "table" then
-            value = self:Serialize(v, indent + 1)
-        elseif type(v) == "string" then
-            value = string.format("%q", v)
-        elseif type(v) == "number" or type(v) == "boolean" then
-            value = tostring(v)
-        else
-            value = "nil"
-        end
-        
-        table.insert(parts, spaces .. "  " .. key .. " = " .. value)
-    end
-    
-    return "{\n" .. table.concat(parts, ",\n") .. "\n" .. spaces .. "}"
-end
-
-function Config:MergeTable(target, source)
-    for k, v in pairs(source) do
-        if type(v) == "table" and type(target[k]) == "table" then
-            self:MergeTable(target[k], v)
-        else
-            target[k] = v
-        end
-    end
-end
-
-function Config:RegisterDefaults()
-    -- Ensure all profile keys exist
-    for k, v in pairs(defaults.profile) do
-        if Config.db.profile[k] == nil then
-            Config.db.profile[k] = v
-        end
-    end
-    for k, v in pairs(defaults.global) do
-        if Config.db.global[k] == nil then
-            Config.db.global[k] = v
-        end
-    end
+    normalizeProfile(db.profile)
+    migrateReportOverrides(db.profile.reportMessages)
+    BattlegroundForeverDB = db
+    BGDefenderRadialDB = nil
+    self.db = db
 end
 
 function Config:Get(key)
-    local keys = {strsplit(".", key)}
-    local value = Config.db.profile
-    for _, k in ipairs(keys) do
-        if value then value = value[k] end
-    end
-    return value
+    return self.db.profile[key]
+end
+
+function Config:GetDefault(key)
+    return defaults[key]
+end
+
+function Config:GetRange(key)
+    return unpack(limits[key])
 end
 
 function Config:Set(key, value)
-    local keys = {strsplit(".", key)}
-    local tbl = Config.db.profile
-    for i = 1, #keys - 1 do
-        local k = keys[i]
-        if not tbl[k] then tbl[k] = {} end
-        tbl = tbl[k]
-    end
-    tbl[keys[#keys]] = value
-    
-    -- Fire change callback
+    if defaults[key] == nil or type(value) ~= type(defaults[key]) or value ~= value then return end
+    local choices = choicesBySetting[key]
+    if choices and not findChoice(choices, value) then return end
+    local range = limits[key]
+    if range then value = clamp(value, range) end
+    if self:Get(key) == value then return end
+    self.db.profile[key] = value
     addon:FireCallback("CONFIG_CHANGED", key, value)
-    
-    -- Save to macro
-    self:SaveToMacro()
+end
+
+function Config:ResetWheelStyle()
+    for _, key in ipairs({ "highlightPreset", "labelPreset", "countScale", "showObjectiveIcons", "artworkDimming", "highContrast" }) do
+        self:Set(key, defaults[key])
+    end
+end
+
+function Config:GetHighlightColor()
+    return findChoice(self.highlightPresets, self:Get("highlightPreset"))[3] or self:Get("highlightColor")
+end
+
+function Config:GetLabelColor()
+    return findChoice(self.labelPresets, self:Get("labelPreset"))[3]
+end
+
+local function messageScope(bg, objective)
+    if bg and objective then return bg.instanceID .. ":" .. objective.abbr end
+    return "defaults"
+end
+
+function Config:GetReportOverride(bg, objective, count)
+    local messages = self:Get("reportMessages")[messageScope(bg, objective)]
+    local value = type(messages) == "table" and messages[count]
+    if type(value) == "string" and value ~= "" then return value end
+end
+
+function Config:GetReportTemplate(bg, objective, count)
+    return self:GetReportOverride(bg, objective, count)
+        or self:GetReportOverride(nil, nil, count) or "{abbr} {count}"
+end
+
+function Config:SetReportOverride(bg, objective, count, text)
+    local scope = messageScope(bg, objective)
+    local byScope = self:Get("reportMessages")
+    local value = text:gsub("%c", " "):match("^%s*(.-)%s*$")
+    local messages = byScope[scope]
+    if type(messages) ~= "table" then
+        if value == "" then return end
+        messages = {}
+        byScope[scope] = messages
+    end
+    value = value ~= "" and value or nil
+    if messages[count] == value then return end
+    messages[count] = value
+    if not next(messages) then byScope[scope] = nil end
+    addon:FireCallback("REPORT_TEMPLATE_CHANGED")
 end
 
 function Config:ResetDatabase()
-    Config.db.profile = CopyTable(defaults.profile)
-    Config.db.global = CopyTable(defaults.global)
-    self:SaveToMacro()
-    addon:Print("Configuration reset to defaults")
-end
-
--- Get/set with default fallback
-function Config:GetDefault(key, default)
-    local value = self:Get(key)
-    return value ~= nil and value or default
-end
-
--- Battleground-specific config
-function Config:GetBGConfig(mapID)
-    local bgKey = tostring(mapID)
-    if not Config.db.profile.battlegrounds[bgKey] then
-        Config.db.profile.battlegrounds[bgKey] = {
-            enabled = true,
-            customObjectives = nil,
-        }
-    end
-    return Config.db.profile.battlegrounds[bgKey]
-end
-
-function Config:SetBGConfig(mapID, key, value)
-    local bgConfig = self:GetBGConfig(mapID)
-    bgConfig[key] = value
-    self:SaveToMacro()
+    local profile = self.db.profile
+    wipe(profile)
+    normalizeProfile(profile)
+    addon:FireCallback("CONFIG_CHANGED")
 end

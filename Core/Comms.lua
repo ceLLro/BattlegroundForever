@@ -1,385 +1,189 @@
--- BGDefenderRadial Communications
--- Handles INSTANCE_CHAT messages and addon sync protocol
-
-local addonName, addon = ...
-local Comms = {}
+-- Public reports and optional addon-to-addon messages use separate client APIs.
+local _, addon = ...
+local Comms = { activity = {}, activityLimit = 7 }
 addon.Comms = Comms
 
-local PREFIX = "BGDR"
-local PROTOCOL_VERSION = 1
+local Protocol = addon.Protocol
 
--- Message types
-Comms.MSG_TYPES = {
-    INC = "INC",           -- Incoming enemies
-    DEFEND = "DEF",        -- Defending objective
-    SAFE = "SAFE",         -- Objective safe
-    REQUEST_STATE = "REQ", -- Request full state
-    FULL_STATE = "STATE",  -- Full state dump
-    HEARTBEAT = "HB",      -- Periodic heartbeat
-    FLAG = "FLAG",         -- Flag carrier (WSG/EotS)
-    ORB = "ORB",           -- Orb carrier (IoC/SotA)
+Comms.counts = {
+    { abbr = "1", name = "1 enemy" },
+    { abbr = "2", name = "2 enemies" },
+    { abbr = "3", name = "3 enemies" },
+    { abbr = "4", name = "4 enemies" },
+    { abbr = "5+", name = "5+ enemies" },
 }
 
 function Comms:Initialize()
-    addon:Debug("Comms: Initializing")
-    
-    -- Register addon message prefix
-    local success = C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
-    if not success then
-        addon:Print("|cffff0000Failed to register addon prefix:|r " .. PREFIX)
-    else
-        addon:Debug("Comms: Registered prefix " .. PREFIX)
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+        self.syncRegistered = C_ChatInfo.RegisterAddonMessagePrefix(Protocol.PREFIX)
     end
-    
-    -- Hook CHAT_MSG_ADDON (also handled in Events)
-    -- We process it here for sync messages
-    addon:RegisterCallback("ADDON_MESSAGE_RECEIVED", function(message, sender)
-        self:ProcessSyncMessage(message, sender)
-    end)
-    
-    -- Heartbeat timer
-    self.heartbeatTimer = nil
-    self:StartHeartbeat()
-    
-    addon:Debug("Comms: Initialized")
+    addon:RegisterCallback("BG_LEFT", function() self.lastReport = nil end)
 end
 
-function Comms:StartHeartbeat()
-    if self.heartbeatTimer then
-        self:StopHeartbeat()
-    end
-    
-    self.heartbeatTimer = C_Timer.NewTicker(30, function()
-        self:SendHeartbeat()
-    end)
+local function trySendChat(message, channel)
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    local locked = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+        and C_ChatInfo.InChatMessagingLockdown()
+    if not send or locked then return false end
+
+    local ok, result = pcall(send, message, channel)
+    return ok and result ~= false
 end
 
-function Comms:StopHeartbeat()
-    if self.heartbeatTimer then
-        self.heartbeatTimer:Cancel()
-        self.heartbeatTimer = nil
-    end
+local function validateCallout(message)
+    if #message <= 240 then return true end
+    addon:Print("Callouts can use up to 240 bytes. Shorten this message in /bgf messages.")
+    return false
 end
 
--- Send a report to INSTANCE_CHAT (for all players)
 function Comms:SendChatReport(message)
-    if not addon.Config:Get("enabled") then return end
-    
-    SendChatMessage(message, "INSTANCE_CHAT")
-end
+    if not addon.Config:Get("enabled") or not addon.Events:IsInBattleground() then return end
 
--- Send addon sync message
-function Comms:SendAddonMessage(message)
-    if not addon.Config:Get("enableSync") then return end
-    if not addon.Config:Get("broadcastReports") then return end
-    
-    C_ChatInfo.SendAddonMessage(PREFIX, message, "INSTANCE_CHAT")
-end
+    local modernChannel = (C_ChatInfo and C_ChatInfo.SendChatMessage) or LE_PARTY_CATEGORY_INSTANCE
+    local channel = modernChannel and "INSTANCE_CHAT" or "BATTLEGROUND"
+    local mode = addon.Config:Get("chatMode")
+    if mode ~= "draft" and trySendChat(message, channel) then return true end
 
--- Format and send INC report
-function Comms:SendIncReport(abbreviation, count)
-    local countStr = (count == "5+" or count >= 5) and "5+" or tostring(count)
-    local message = string.format("INC %s %s", abbreviation, countStr)
-    
-    -- Send to battleground chat
-    self:SendChatReport(message)
-    
-    -- Send to addon users
-    local encoded = self:EncodeInc(abbreviation, count)
-    self:SendAddonMessage(encoded)
-    
-    addon:Debug("Sent INC report: " .. message)
-    
-    -- Update local state
-    if addon.State then
-        addon.State:UpdateLocalInc(abbreviation, count)
+    if mode == "instant" then
+        addon:Print("WoW blocked this battleground callout: " .. message)
+        return false
     end
-end
 
--- Send DEFEND report
-function Comms:SendDefendReport(abbreviation)
-    local message = string.format("DEF %s", abbreviation)
-    self:SendChatReport(message)
-    
-    local encoded = self:EncodeDefend(abbreviation)
-    self:SendAddonMessage(encoded)
-    
-    if addon.State then
-        addon.State:UpdateLocalDefend(abbreviation)
-    end
-end
-
--- Send SAFE report
-function Comms:SendSafeReport(abbreviation)
-    local message = string.format("SAFE %s", abbreviation)
-    self:SendChatReport(message)
-    
-    local encoded = self:EncodeSafe(abbreviation)
-    self:SendAddonMessage(encoded)
-    
-    if addon.State then
-        addon.State:UpdateLocalSafe(abbreviation)
-    end
-end
-
--- Encode functions
-function Comms:EncodeInc(abbreviation, count)
-    local countNum = (count == "5+" or count >= 5) and 5 or tonumber(count) or 1
-    return string.format("%s|%d|%s|%d|%s|%d",
-        Comms.MSG_TYPES.INC,
-        PROTOCOL_VERSION,
-        abbreviation,
-        countNum,
-        UnitName("player"),
-        GetServerTime()
-    )
-end
-
-function Comms:EncodeDefend(abbreviation)
-    return string.format("%s|%d|%s|%s|%d",
-        Comms.MSG_TYPES.DEFEND,
-        PROTOCOL_VERSION,
-        abbreviation,
-        UnitName("player"),
-        GetServerTime()
-    )
-end
-
-function Comms:EncodeSafe(abbreviation)
-    return string.format("%s|%d|%s|%s|%d",
-        Comms.MSG_TYPES.SAFE,
-        PROTOCOL_VERSION,
-        abbreviation,
-        UnitName("player"),
-        GetServerTime()
-    )
-end
-
-function Comms:EncodeHeartbeat()
-    local playerName = UnitName("player")
-    local states = {}
-    
-    if addon.State then
-        states = addon.State:GetAllStates()
-    end
-    
-    -- Serialize states
-    local stateData = {}
-    for abbr, data in pairs(states) do
-        if data.inc or data.defender or data.safe then
-            table.insert(stateData, string.format("%s:%d:%s:%s",
-                abbr,
-                data.inc or 0,
-                data.defender or "",
-                data.safe and "1" or "0"
-            ))
-        end
-    end
-    
-    return string.format("%s|%d|%s|%s|%d",
-        Comms.MSG_TYPES.HEARTBEAT,
-        PROTOCOL_VERSION,
-        playerName,
-        table.concat(stateData, ";"),
-        GetServerTime()
-    )
-end
-
-function Comms:SendHeartbeat()
-    if not addon.Events:IsInBattleground() then return end
-    
-    local encoded = self:EncodeHeartbeat()
-    self:SendAddonMessage(encoded)
-end
-
--- Request full state from team
-function Comms:RequestFullState()
-    local encoded = string.format("%s|%d|%s|%d",
-        Comms.MSG_TYPES.REQUEST_STATE,
-        PROTOCOL_VERSION,
-        UnitName("player"),
-        GetServerTime()
-    )
-    self:SendAddonMessage(encoded)
-end
-
--- Send full state to requester
-function Comms:SendFullState(target)
-    if not addon.State then return end
-    
-    local states = addon.State:GetAllStates()
-    local stateData = {}
-    
-    for abbr, data in pairs(states) do
-        if data.inc or data.defender or data.safe then
-            table.insert(stateData, string.format("%s:%d:%s:%s:%d",
-                abbr,
-                data.inc or 0,
-                data.defender or "",
-                data.safe and "1" or "0",
-                data.updated or 0
-            ))
-        end
-    end
-    
-    local encoded = string.format("%s|%d|%s|%s|%d",
-        Comms.MSG_TYPES.FULL_STATE,
-        PROTOCOL_VERSION,
-        UnitName("player"),
-        table.concat(stateData, ";"),
-        GetServerTime()
-    )
-    
-    if target then
-        C_ChatInfo.SendAddonMessage(PREFIX, encoded, "WHISPER", target)
+    local openChat = (ChatFrameUtil and ChatFrameUtil.OpenChat) or ChatFrame_OpenChat
+    local command = modernChannel and (SLASH_INSTANCE_CHAT1 or "/i") or (SLASH_BATTLEGROUND1 or "/bg")
+    if openChat and pcall(openChat, command .. " " .. message, DEFAULT_CHAT_FRAME) then
+        addon:Print("Press Enter to send " .. message .. " to your battleground.")
     else
-        self:SendAddonMessage(encoded)
+        addon:Print("Enter " .. command .. " " .. message .. " in battleground chat.")
     end
+    return false
 end
 
--- Process incoming sync message
-function Comms:ProcessSyncMessage(message, sender)
-    if sender == UnitName("player") then return end -- Ignore own messages
-    
-    local parts = {strsplit("|", message)}
-    local msgType = parts[1]
-    local version = tonumber(parts[2]) or 0
-    
-    if version > PROTOCOL_VERSION then
-        addon:Debug("Received newer protocol version: " .. version)
-    end
-    
-    addon:Debug("Received sync: " .. msgType .. " from " .. sender)
-    
-    if msgType == Comms.MSG_TYPES.INC then
-        -- INC|version|abbr|count|sender|timestamp
-        local abbr = parts[3]
-        local count = tonumber(parts[4])
-        local msgSender = parts[5]
-        local timestamp = tonumber(parts[6])
-        self:HandleInc(abbr, count, msgSender, timestamp)
-        
-    elseif msgType == Comms.MSG_TYPES.DEFEND then
-        -- DEFEND|version|abbr|sender|timestamp
-        local abbr = parts[3]
-        local msgSender = parts[4]
-        local timestamp = tonumber(parts[5])
-        self:HandleDefend(abbr, msgSender, timestamp)
-        
-    elseif msgType == Comms.MSG_TYPES.SAFE then
-        -- SAFE|version|abbr|sender|timestamp
-        local abbr = parts[3]
-        local msgSender = parts[4]
-        local timestamp = tonumber(parts[5])
-        self:HandleSafe(abbr, msgSender, timestamp)
-        
-    elseif msgType == Comms.MSG_TYPES.REQUEST_STATE then
-        -- REQ|version|sender|timestamp
-        local msgSender = parts[3]
-        self:SendFullState(msgSender)
-        
-    elseif msgType == Comms.MSG_TYPES.FULL_STATE then
-        -- STATE|version|sender|data|timestamp
-        local msgSender = parts[3]
-        local data = parts[4]
-        self:HandleFullState(data, msgSender)
-        
-    elseif msgType == Comms.MSG_TYPES.HEARTBEAT then
-        -- HB|version|sender|data|timestamp
-        local msgSender = parts[3]
-        local data = parts[4]
-        self:HandleHeartbeat(data, msgSender)
-    end
-end
-
--- Handlers
-function Comms:HandleInc(abbr, count, sender, timestamp)
-    if addon.State then
-        addon.State:UpdateInc(abbr, count, sender, timestamp)
-    end
-    addon:FireCallback("SYNC_INC_RECEIVED", abbr, count, sender, timestamp)
-end
-
-function Comms:HandleDefend(abbr, sender, timestamp)
-    if addon.State then
-        addon.State:UpdateDefend(abbr, sender, timestamp)
-    end
-    addon:FireCallback("SYNC_DEFEND_RECEIVED", abbr, sender, timestamp)
-end
-
-function Comms:HandleSafe(abbr, sender, timestamp)
-    if addon.State then
-        addon.State:UpdateSafe(abbr, sender, timestamp)
-    end
-    addon:FireCallback("SYNC_SAFE_RECEIVED", abbr, sender, timestamp)
-end
-
-function Comms:HandleFullState(data, sender)
-    if not data or data == "" then return end
-    
-    local entries = {strsplit(";", data)}
-    for _, entry in ipairs(entries) do
-        local parts = {strsplit(":", entry)}
-        if #parts >= 5 then
-            local abbr = parts[1]
-            local inc = tonumber(parts[2])
-            local defender = parts[3]
-            local safe = parts[4] == "1"
-            local updated = tonumber(parts[5])
-            
-            if addon.State then
-                if inc > 0 then
-                    addon.State:UpdateInc(abbr, inc, sender, updated)
-                end
-                if defender ~= "" then
-                    addon.State:UpdateDefend(abbr, defender, updated)
-                end
-                if safe then
-                    addon.State:UpdateSafe(abbr, sender, updated)
-                end
+function Comms:FinishPreview(bg, objective, count, output)
+    local message = self:FormatIncReport(bg, objective, count)
+    local status = "local"
+    if output == "say" then
+        if not validateCallout(message) then
+            status = "tooLong"
+        else
+            message = "[Test] " .. message
+            if trySendChat(message, "SAY") then
+                status = "say"
+            else
+                status = "blocked"
+                addon:Print("WoW blocked the /say test: " .. message)
             end
         end
+    else
+        addon:Print("Preview: " .. message)
     end
-    
-    addon:FireCallback("SYNC_FULL_STATE_RECEIVED", sender)
+    return self:RecordActivity(status, bg, message)
 end
 
-function Comms:HandleHeartbeat(data, sender)
-    if not data or data == "" then return end
-    
-    local entries = {strsplit(";", data)}
-    for _, entry in ipairs(entries) do
-        local parts = {strsplit(":", entry)}
-        if #parts >= 4 then
-            local abbr = parts[1]
-            local inc = tonumber(parts[2])
-            local defender = parts[3]
-            local safe = parts[4] == "1"
-            
-            if addon.State then
-                -- Only update if newer (heartbeats are periodic)
-                local current = addon.State:GetObjectiveState(abbr)
-                if not current or (inc > 0 and (not current.inc or inc >= current.inc)) then
-                    if inc > 0 then
-                        addon.State:UpdateInc(abbr, inc, sender, GetServerTime())
-                    end
-                end
-                if defender ~= "" and (not current or not current.defender) then
-                    addon.State:UpdateDefend(abbr, defender, GetServerTime())
-                end
-                if safe and (not current or not current.safe) then
-                    addon.State:UpdateSafe(abbr, sender, GetServerTime())
-                end
-            end
+function Comms:RecordActivity(kind, bg, text)
+    local entry = { kind = kind, map = bg and bg.name, text = text }
+    table.insert(self.activity, 1, entry)
+    if #self.activity > self.activityLimit then table.remove(self.activity) end
+    addon:FireCallback("CALLOUT_ACTIVITY_CHANGED")
+    return entry
+end
+
+function Comms:ClearActivity()
+    wipe(self.activity)
+    addon:FireCallback("CALLOUT_ACTIVITY_CHANGED")
+end
+
+function Comms:CanSync()
+    return self.syncRegistered and addon.Config:Get("enabled") and addon.Config:Get("enableSync")
+        and addon.Detector:GetCurrentBG() and addon.Events:IsInBattleground()
+end
+
+function Comms:SendAddonMessage(message)
+    if not self:CanSync() or not addon.Config:Get("broadcastReports") then return end
+    if not C_ChatInfo.SendAddonMessage or #message > 255 then return end
+    if C_ChatInfo.AreOutgoingAddonChatMessagesRestricted and C_ChatInfo.AreOutgoingAddonChatMessagesRestricted() then
+        return
+    end
+    pcall(C_ChatInfo.SendAddonMessage, Protocol.PREFIX, message, "INSTANCE_CHAT")
+end
+
+function Comms:ExpandReportTemplate(template, bg, objective, count)
+    local fields = {
+        abbr = objective.abbr,
+        objective = objective.name,
+        battleground = bg.name,
+        count = self.counts[count].abbr,
+    }
+    return (template:gsub("{(%a+)}", fields))
+end
+
+function Comms:FormatIncReport(bg, objective, count)
+    return self:ExpandReportTemplate(addon.Config:GetReportTemplate(bg, objective, count), bg, objective, count)
+end
+
+function Comms:GetCallouts(bg, objective)
+    local callouts = {}
+    for index = 1, #self.counts do
+        callouts[index] = self:FormatIncReport(bg, objective, index)
+    end
+    return callouts
+end
+
+function Comms:RecordIncReport(abbreviation, count, message, secureClick)
+    self.lastReport = { message = message, time = GetTime() }
+    self:RecordActivity(secureClick and "secure" or "live", addon.Detector:GetCurrentBG(), message)
+    addon.State:UpdateLocalInc(abbreviation, count)
+    local player = UnitName("player")
+    if self:CanSync() and player and not (issecretvalue and issecretvalue(player)) then
+        self:SendAddonMessage(Protocol:EncodeInc(abbreviation, count, player))
+    end
+end
+
+function Comms:SendIncReport(abbreviation, count)
+    local bg = addon.Detector:GetCurrentBG()
+    local objective = addon.Detector:GetObjectiveByAbbr(abbreviation)
+    if not bg or not objective then return end
+    count = count == "5+" and 5 or tonumber(count)
+    if not count or count < 1 or count % 1 ~= 0 then return end
+    count = math.min(count, 5)
+
+    local message = self:FormatIncReport(bg, objective, count)
+    if not validateCallout(message) then return end
+    local now = GetTime()
+    if self.lastReport and self.lastReport.message == message and now - self.lastReport.time < 1.5 then
+        return
+    end
+    if self:SendChatReport(message) then
+        self:RecordIncReport(abbreviation, count, message)
+    end
+end
+
+function Comms:OnAddonMessage(prefix, message, channel, sender)
+    if not self:CanSync() then return end
+    if issecretvalue and (issecretvalue(prefix) or issecretvalue(message)
+        or issecretvalue(channel) or issecretvalue(sender)) then return end
+    if prefix ~= Protocol.PREFIX or channel ~= "INSTANCE_CHAT" or not sender then return end
+    local player = UnitName("player")
+    if not (issecretvalue and issecretvalue(player)) and sender == player then return end
+
+    local data = Protocol:Decode(message)
+    local now = GetServerTime()
+    if not data or data.version ~= Protocol.VERSION or not data.timestamp
+        or data.timestamp > now or data.timestamp < now - 300 then return end
+    local types = Protocol.MSG
+    local abbreviation = data.abbreviation
+    local state = addon.State
+    if data.type == types.REQUEST then
+        addon.Broadcaster:SendState()
+    elseif data.type == types.STATE or data.type == types.HEARTBEAT then
+        state:MergeRemoteStates(data.states, sender)
+    elseif abbreviation and addon.Detector:GetObjectiveByAbbr(abbreviation) then
+        if data.type == types.INC and data.count and data.count >= 1 and data.count <= 5 and data.count % 1 == 0 then
+            state:UpdateInc(abbreviation, data.count, sender, data.timestamp)
+        elseif data.type == types.DEFEND then
+            state:UpdateDefend(abbreviation, sender, data.timestamp)
+        elseif data.type == types.SAFE then
+            state:UpdateSafe(abbreviation, sender, data.timestamp)
         end
     end
 end
-
--- Cleanup on logout
-function Comms:OnLogout()
-    self:StopHeartbeat()
-end
-
-addon:RegisterCallback("PLAYER_LEAVING_WORLD", function()
-    Comms:OnLogout()
-end)

@@ -1,193 +1,225 @@
--- BGDefenderRadial Input Handler
--- Handles middle mouse button, mouse movement, and keyboard input
+local _, addon = ...
+local Input = {}
+addon.InputHandler = Input
 
-local addonName, addon = ...
-local InputHandler = {}
-addon.InputHandler = InputHandler
+local function hasEditFocus()
+    local focus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+    if focus and focus.HasFocus and focus:HasFocus() then return true end
+    local chatBox = ChatFrameUtil and ChatFrameUtil.GetActiveWindow and ChatFrameUtil.GetActiveWindow()
+    return chatBox and chatBox:HasFocus()
+end
 
-local MenuRenderer = addon.MenuRenderer
-local Geometry = addon.Geometry
+local function inputUnavailable()
+    return hasEditFocus() or (GameMenuFrame and GameMenuFrame:IsShown())
+        or (WorldMapFrame and WorldMapFrame:IsShown())
+        or (addon.SettingsPanel.frame and addon.SettingsPanel.frame:IsShown())
+end
 
--- State
-InputHandler.isTracking = false
-InputHandler.keybindFrame = nil
-InputHandler.overrideKey = nil
-
-function InputHandler:Initialize()
-    addon:Debug("InputHandler: Initializing")
-    
-    -- Create secure keybind frame
-    self:CreateKeybindFrame()
-    
-    -- Register keybinding
-    self:RegisterKeybind()
-    
-    -- Register callbacks
-    addon:RegisterCallback("CONFIG_CHANGED", function(key, value)
-        if key == "keybind" then
-            self:RegisterKeybind()
+function Input:Initialize()
+    self.frame = CreateFrame("Frame")
+    self.frame:SetScript("OnEvent", function(_, event, button)
+        if button == "RightButton" then
+            if event == "GLOBAL_MOUSE_DOWN" then self:Cancel() end
+            return
+        end
+        if button ~= addon.Config:Get("openButton") then return end
+        if event == "GLOBAL_MOUSE_DOWN" then
+            self.openPressed = not self.session and not inputUnavailable()
+        elseif self.openPressed then
+            self.openPressed = false
+            if not self.session and not inputUnavailable() then self:OpenObjectives() end
         end
     end)
-    
-    addon:RegisterCallback("REGEN_ENABLED", function()
-        self:OnRegenEnabled()
+
+    addon:RegisterCallback("BG_ENTERED", function(bg)
+        if self.session and self.session.bg ~= bg then self:Cancel() end
+        self:RefreshMouseEvents()
     end)
-    
-    addon:RegisterCallback("REGEN_DISABLED", function()
-        self:OnRegenDisabled()
+    addon:RegisterCallback("BG_LEFT", function(bg)
+        if self.session and self.session.bg == bg then self:Cancel() end
+        self:RefreshMouseEvents()
     end)
-    
-    addon:RegisterCallback("ZONE_CHANGED", function()
-        self:OnZoneChanged()
+    addon:RegisterCallback("CONFIG_CHANGED", function(key)
+        if key == "debug" then return end
+        self.openPressed = false
+        self:Cancel()
+        self:RefreshMouseEvents()
     end)
-    
-    addon:Debug("InputHandler: Initialized")
 end
 
-function InputHandler:CreateKeybindFrame()
-    -- Secure frame for override bindings
-    self.keybindFrame = CreateFrame("Button", "BGDefenderRadialKeybindFrame", UIParent, "SecureActionButtonTemplate")
-    self.keybindFrame:SetAttribute("type", "click")
-    self.keybindFrame:RegisterForClicks("AnyDown", "AnyUp")
-    self.keybindFrame:SetScript("OnClick", function(self, button, down)
-        if down then
-            InputHandler:OnKeyDown(button)
-        else
-            InputHandler:OnKeyUp(button)
-        end
-    end)
-    self.keybindFrame:Hide()
-end
-
-function InputHandler:RegisterKeybind()
-    local key = addon.Config:Get("keybind") or "BUTTON3"
-    
-    -- Clear existing override
-    if self.overrideKey then
-        ClearOverrideBindings(self.keybindFrame)
-        self.overrideKey = nil
-    end
-    
-    -- Set new override binding
-    -- Using SecureActionButtonTemplate with override binding
-    SetOverrideBindingClick(self.keybindFrame, true, key, "BGDefenderRadialKeybindFrame", "LeftButton")
-    self.overrideKey = key
-    
-    addon:Debug("InputHandler: Registered keybind " .. key)
-end
-
-function InputHandler:OnKeyDown(button)
-    -- Only respond to left button (our override binding)
-    if button ~= "LeftButton" then return end
-    
-    -- Check if enabled
-    if not addon.Config:Get("enabled") then return end
-    
-    -- Check if in battleground
-    if not addon.Events:IsInBattleground() then
-        addon:Debug("Not in battleground, ignoring")
-        return
-    end
-    
-    -- Get current battleground data
-    local bgData = addon.Detector and addon.Detector:GetCurrentBG()
-    if not bgData then
-        addon:Debug("No BG data available")
-        return
-    end
-    
-    addon:Debug("Opening radial menu for " .. bgData.name)
-    
-    -- Start tracking mouse
-    self.isTracking = true
-    self.dragStartX, self.dragStartY = GetCursorPosition()
-    
-    -- Show stage 1 menu
-    if addon.MenuRenderer then
-        addon.MenuRenderer:ShowObjectivesMenu(bgData)
-    end
-end
-
-function InputHandler:OnKeyUp(button)
-    if button ~= "LeftButton" then return end
-    
-    if not self.isTracking then return end
-    
-    -- Confirm selection if one is highlighted
-    if addon.MenuRenderer and addon.MenuRenderer.activeMenu then
-        local menu = addon.MenuRenderer.activeMenu
-        if menu.selectedIndex then
-            addon.MenuRenderer:ConfirmSelection()
-        else
-            -- No selection - cancel or go back
-            if menu.stage == 1 then
-                addon.MenuRenderer:HideMenu()
-            elseif menu.stage == 2 then
-                addon.MenuRenderer:ShowObjectivesMenu(menu.bgData)
-            end
-        end
-    end
-    
-    self.isTracking = false
-end
-
-function InputHandler:OnRegenEnabled()
-    -- Re-register keybind after combat
-    self:RegisterKeybind()
-end
-
-function InputHandler:OnRegenDisabled()
-    -- Close menu on combat start
-    if addon.MenuRenderer then
-        addon.MenuRenderer:HideMenu()
-    end
-    self.isTracking = false
-end
-
-function InputHandler:OnZoneChanged()
-    -- Re-check battleground status
-    if not addon.Events:IsInBattleground() then
-        if addon.MenuRenderer then
-            addon.MenuRenderer:HideMenu()
-        end
-        self.isTracking = false
-    end
-end
-
--- Update loop for mouse tracking (called from OnUpdate)
-function InputHandler:Update()
-    if not self.isTracking then return end
-    
-    if addon.MenuRenderer then
-        addon.MenuRenderer:UpdateMouseSelection()
-    end
-end
-
--- Handle escape key to cancel
-function InputHandler:OnEscapePressed()
-    if self.isTracking and addon.MenuRenderer then
-        addon.MenuRenderer:HideMenu()
-        self.isTracking = false
-        return true -- Consumed
-    end
-    return false
-end
-
--- Hook escape key
-local escapeFrame = CreateFrame("Frame")
-escapeFrame:SetScript("OnKeyDown", function(self, key)
-    if key == "ESCAPE" then
-        InputHandler:OnEscapePressed()
-    end
-end)
-escapeFrame:SetPropagateKeyboardInput(true)
-
--- For testing: manual trigger
-function InputHandler:TestOpen()
-    local bgData = addon.Detector and addon.Detector:GetCurrentBG()
-    if bgData then
-        self:OnKeyDown("LeftButton")
+function Input:RefreshMouseEvents()
+    local canOpen = self.inWorld and addon.Config:Get("enabled") and addon.Detector:GetCurrentBG()
+        and not addon.SecureWheel:IsBound()
+    if canOpen or self.session then
+        self.frame:RegisterEvent("GLOBAL_MOUSE_DOWN")
     else
-        addon:Print("Not in a battleground")
+        self.frame:UnregisterEvent("GLOBAL_MOUSE_DOWN")
     end
+    if canOpen then
+        self.frame:RegisterEvent("GLOBAL_MOUSE_UP")
+    else
+        self.openPressed = false
+        self.frame:UnregisterEvent("GLOBAL_MOUSE_UP")
+    end
+end
+
+function Input:OnEnteringWorld()
+    self.inWorld = true
+    self:RefreshMouseEvents()
+end
+
+function Input:OnLeavingWorld()
+    self.inWorld = false
+    self:Cancel()
+    self:RefreshMouseEvents()
+end
+
+function Input:GetPreviewMap(battleground)
+    return addon.Detector:GetCurrentBG() or battleground or addon.Objectives:GetForMap(1461)
+end
+
+function Input:StartPreview(output, battleground, onFinish)
+    if not self.inWorld then return end
+    if addon.SecureWheel:IsOpen() then
+        addon:Print("Right-click or press Escape to close the battleground wheel before starting a test.")
+        return
+    end
+    self:Cancel()
+    output = output or addon.Config:Get("previewOutput")
+    local bg = self:OpenObjectives(output, battleground, onFinish)
+    if not bg then return end
+    if battleground and battleground ~= bg then
+        addon:Print("Testing " .. bg.name .. ", your current battleground.")
+    end
+    if output == "say" then
+        addon:Print("/say test. Choose an objective and click a count to send one test message to nearby players.")
+    else
+        addon:Print("Local test. Choose an objective and click a count to preview the callout.")
+    end
+    return true
+end
+
+function Input:ShowWheel(items, stage, title, caption, hint, callouts)
+    local renderer = addon.MenuRenderer
+    renderer:ShowWheel(items, stage, title, caption, hint, nil, callouts)
+    local index, outside = renderer:Sample(renderer:GetCursor())
+    self.session.hint = hint
+    self.session.needsCenter = index ~= nil or outside
+    if self.session.needsCenter then renderer.hint:SetText("Aim from center") end
+end
+
+function Input:OpenObjectives(preview, battleground, onFinish)
+    local bg = addon.Detector:CheckBattleground()
+    if preview then bg = self:GetPreviewMap(battleground) end
+    if not bg or (not preview and not addon.Config:Get("enabled")) then
+        self:RefreshMouseEvents()
+        return
+    end
+
+    self.session = { bg = bg, preview = preview, waitForFocus = preview and hasEditFocus(), onFinish = onFinish }
+    local hint = preview == "say" and "/say test" or (preview == "local" and "Local test" or "Point to pick")
+    self:ShowWheel(bg.objectives, 1, "Objective", bg.name, hint)
+    self:RefreshMouseEvents()
+    return bg
+end
+
+function Input:OnCountDown(button)
+    local session = self.session
+    if not session or not session.objective or button ~= addon.Config:Get("confirmButton")
+        or session.confirmButton or inputUnavailable() then return end
+
+    local renderer = addon.MenuRenderer
+    session.confirmButton = button
+    if not session.needsCenter then
+        session.confirmIndex = renderer:Sample(renderer:GetCursor())
+    end
+end
+
+function Input:Update()
+    local session = self.session
+    if not session then return end
+    if session.waitForFocus then
+        if hasEditFocus() then return end
+        session.waitForFocus = nil
+    end
+    local now = GetTime()
+    if inputUnavailable() or (IsMouselooking and IsMouselooking())
+        or (session.expires and now >= session.expires)
+        or (session.confirmButton and IsMouseButtonDown and not IsMouseButtonDown(session.confirmButton)) then
+        self:Cancel()
+        return
+    end
+
+    local renderer = addon.MenuRenderer
+    local index, outside = renderer:Sample(renderer:GetCursor())
+    if session.needsCenter then
+        if not index and not outside then
+            session.needsCenter = false
+            renderer.hint:SetText(session.hint)
+        end
+        return
+    end
+    if outside then
+        self:Cancel()
+        return
+    end
+
+    renderer:Highlight(index)
+    if session.objective then return end
+
+    if index ~= session.hoverIndex then
+        session.hoverIndex = index
+        session.hoverSince = now
+    end
+    if index and now - session.hoverSince >= addon.Config:Get("objectiveHoverDelay") then
+        local objective = session.bg.objectives[index]
+        local timeout = addon.Config:Get("countTimeout")
+        -- Re-anchor at the cursor so the count starts in its dead zone.
+        session.objective = objective
+        session.expires = timeout > 0 and now + timeout or nil
+        local hint = session.preview == "local" and "Click to preview"
+            or session.preview == "say" and "Click for /say"
+            or addon.Config:Get("chatMode") == "draft" and "Click to draft" or "Click to send"
+        self:ShowWheel(addon.Comms.counts, 2, "Enemies", objective.name, hint,
+            addon.Comms:GetCallouts(session.bg, objective))
+    end
+end
+
+function Input:OnCountUp(button)
+    local session = self.session
+    if not session or session.confirmButton ~= button then return end
+    local renderer = addon.MenuRenderer
+    local index = renderer:Sample(renderer:GetCursor())
+    if not index or index ~= session.confirmIndex or inputUnavailable()
+        or (session.expires and GetTime() >= session.expires) then
+        self:Cancel()
+        return
+    end
+    if not session.preview and addon.Detector:CheckBattleground() ~= session.bg then
+        self:Cancel()
+        return
+    end
+
+    self.session = nil
+    renderer:HideMenu()
+    if session.preview then
+        local result = addon.Comms:FinishPreview(session.bg, session.objective, index, session.preview)
+        if session.onFinish then session.onFinish(result) end
+    else
+        addon.Comms:SendIncReport(session.objective.abbr, index)
+    end
+end
+
+function Input:OnMenuHidden()
+    local session = self.session
+    self.session = nil
+    self:RefreshMouseEvents()
+    if session and session.onFinish then
+        session.onFinish({ kind = "cancelled", map = session.bg.name })
+    end
+end
+
+function Input:Cancel()
+    if not self.session then return end
+    addon.MenuRenderer:HideMenu()
 end

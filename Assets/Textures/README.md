@@ -1,64 +1,35 @@
-# BG Defender Radial - Custom Textures
+# Wheel texture
 
-Place the following texture files in this directory. All textures should be power-of-2 dimensions (e.g., 256x256, 512x512) with transparency support (TGA or PNG format).
+`Wheel.tga` is a 512 by 512 BGRA atlas. Tile one is a solid disk for the wheel hub. The remaining tiles are single clockwise wheel segments for wheels of two to sixteen items. The renderer rotates and tints each segment independently.
 
-## Required Textures
+Run `node Assets/Textures/GenerateTextures.cjs` to rebuild the atlas. The addon loads the checked-in texture directly.
 
-### Background & Frame
-- **RadialBG.tga** - Main background texture (512x512)
-  - Dark semi-transparent circular background with vignette
-  - Used as the base layer of the radial menu
+## Addon logo
 
-- **Vignette.tga** - Vignette overlay (512x512)
-  - Radial gradient from transparent center to dark edges
-  - Blend mode: BLEND
+`Logo.tga` is a 256 by 256 BGRA export of the supplied `LOGO.webp`. It appears in the settings header and as the AddOns list icon.
 
-### Wedges
-- **WedgeNormal.tga** - Default wedge state (256x256)
-  - Dark semi-transparent wedge shape
-  - 12 o'clock position, pointing outward
+## Battlefield backdrop
 
-- **WedgeHighlight.tga** - Hover highlight (256x256)
-  - Gold/amber glow effect for mouseover
-  - Blend mode: ADD
+`BattlefieldBackdrop.tga` is an original backdrop made with the built-in ImageGen tool. The 512 by 512 BGRA export fades its circular edge into the game world. Both radial wheels share this texture.
 
-- **WedgeSelected.tga** - Selected state (256x256)
-  - Brighter gold highlight for confirmed selection
-  - Blend mode: ADD
+### ImageGen prompt
 
-### Center Button
-- **CenterNormal.tga** - Center button default (128x128)
-  - Circular button with "X" or cancel icon
-  - Dark semi-transparent
+> Use case: stylized-concept. Asset type: square background texture behind a circular game UI wheel. Create an original, atmospheric fantasy battlefield at dusk viewed from a high, almost overhead ridge. A misty valley, a ruined stone watchtower, low battlements, two small plain cloth banners near the outer thirds, and a worn road suggest a medieval capture-point battleground. Blue-black slate, restrained desaturated teal fog, a few dim warm embers. Use painterly environmental concept art with readable broad shapes at thumbnail size. Keep the middle and most of the annular area dark and low-detail so white text laid over it stays legible. Fill the entire square with landscape, with the most relevant terrain within the central circular crop. No text, numbers, UI, logos, icons, frames, characters or visible combat.
 
-- **CenterHighlight.tga** - Center button hover (128x128)
-  - Red highlight for cancel action
-  - Blend mode: ADD
+## Objective icons
 
-### Dividers & Pointer
-- **Divider.tga** - Wedge divider lines (256x4)
-  - Thin line for separating wedges
-  - Dark semi-transparent
+`ObjectiveIcons.tga` is a 512 by 1024 BGRA atlas with 32 illustrated 128 by 128 tiles. The two sheets were made with the built-in ImageGen tool and packed in the order listed in `Battlegrounds/Objectives.lua`. Each illustration is cropped to fill its segment. The alpha in `Wheel.tga` masks the illustration to the wheel's shape.
 
-- **Pointer.tga** - Direction pointer (64x64)
-  - Arrow/triangle pointing outward
-  - Gold color
+### ImageGen prompts
 
-## Texture Coordinates
+> Use case: game-ui. Asset type: a single square sprite atlas with exactly 4 columns by 4 rows (16 square icons), aligned on exact quarters. No borders, text, letters, labels, watermarks or guides. Each tile has its own centered, large, readable fantasy location illustration, clearly separated by deep navy margins. Fill the entire tile with the same dark midnight blue background; never let artwork cross cell borders. Tiny HUD icon readability, clear soft-lit shapes with warm highlights, dark edges, painted medieval fantasy, original art. Match scale and treatment across tiles. Arrange subjects left to right with precise rows:
+> Row 1: a timber water-powered lumber mill with an exposed saw wheel and stacked logs; an open-front timber stable building with three horse stalls and one horse visible; a medieval blacksmith forge with orange fire and anvil; a farm with a red timber barn and golden wheat.
+> Row 2: a timber-shored gold mine entrance with a cart of gold; a gray stone mountaintop graveyard with several headstones; a squat square stone bunker with arrow slits; a tall gray fortified watchtower with a torchlit door.
+> Row 3: a wooden dock over blue water with mooring posts; a fortified keep with a bright blue banner; a spiked dark fortified keep with a bright red banner; a workshop with timber roof, workbench and large brass cog.
+> Row 4: a large industrial hangar with open doors and a tethered balloon visible; a pipe-covered oil refinery with a chimney; a stepped stone quarry with cut blocks; a central capture-point flag on a circular stone platform.
 
-All wedge textures should be oriented with the wedge pointing UP (12 o'clock) in the texture file. The addon will rotate them appropriately using `SetRotation()`.
-
-## Color Scheme (for reference)
-
-- Background: Black @ 85% opacity
-- Wedge Normal: Dark gray @ 90% opacity
-- Highlight: Gold (1.0, 0.8, 0.0) @ 60% opacity
-- Selected: Bright gold (1.0, 0.9, 0.3) @ 80% opacity
-- Center Normal: Dark gray @ 90% opacity
-- Center Highlight: Red (0.5, 0.1, 0.1) @ 80% opacity
-- Dividers: Dark gray @ 50% opacity
-- Pointer: Gold (1.0, 0.8, 0.0) @ 100% opacity
-
-## Fallback
-
-If custom textures are not found, the addon will automatically fall back to Blizzard default textures.
+> Use case: game-ui. Asset type: a single square sprite atlas with exactly 4 columns by 4 rows (16 square icons), aligned on exact quarters. No borders, text, letters, labels, watermarks or guides. Each tile has its own centered, large, readable fantasy location illustration, clearly separated by deep navy margins. Fill the entire tile with the same dark midnight blue background; never let artwork cross cell borders. Tiny HUD icon readability, clear soft-lit shapes with warm highlights, dark edges, painted medieval fantasy, original art. Match scale and treatment across tiles. Arrange subjects left to right with precise rows:
+> Row 1: a fortified dark-stone arched gate with emerald-green door; a fortified dark-stone arched gate with sapphire-blue door; a fortified dark-stone arched gate with amethyst-purple door; a fortified dark-stone arched gate with crimson-red door.
+> Row 2: a fortified dark-stone arched gate with golden-yellow door; an ancient chamber with a golden relic on a pedestal between columns; a medieval stone infirmary with glowing windows and a simple cream medical cross; a snow-covered wooden mountain relief hut with an open door and warm firelight.
+> Row 3: a slim ivory mage tower with blue arcane lights and a conical roof; broken pale crystalline alien ruins glowing blue; wrecked iron machinery with green fire; a red-and-gold slender elven tower with a pointed spire.
+> Row 4: a campsite with two canvas tents and an orange campfire; old collapsed stone wall with weathered columns; a wrecked medieval ship at a blue rocky cove; an open grass clearing with two distant pennants.

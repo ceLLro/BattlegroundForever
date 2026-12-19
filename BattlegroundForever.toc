@@ -1,0 +1,30 @@
+## Interface: 16001
+## Title: Battleground Forever
+## Notes: Two-stage radial wheels for battleground defense callouts
+## Author: Sickness Giver
+## Version: 1.0
+## IconTexture: Interface\AddOns\BattlegroundForever\Assets\Textures\Logo.tga
+## AddonCompartmentFunc: BattlegroundForever_OpenSettings
+## AddonCompartmentFuncOnEnter: BattlegroundForever_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: BattlegroundForever_OnCompartmentLeave
+## X-Last-Updated: 2026-12-19
+## Category: PvP
+## SavedVariables: BattlegroundForeverDB, BGDefenderRadialDB
+
+Core\Init.lua
+Core\Config.lua
+Sync\Protocol.lua
+Sync\State.lua
+Core\Comms.lua
+Sync\Broadcaster.lua
+Battlegrounds\Objectives.lua
+Battlegrounds\Detector.lua
+RadialMenu\Geometry.lua
+RadialMenu\MenuRenderer.lua
+RadialMenu\InputHandler.lua
+RadialMenu\SecureWheel.lua
+UI\Theme.lua
+UI\MessagesPanel.lua
+UI\SettingsPanel.lua
+UI\MinimapMenu.lua
+Core\Events.lua
